@@ -1,3 +1,4 @@
+#include <linux/version.h>
 #include "linux/file.h"
 #include "linux/fcntl.h"
 #include "linux/namei.h"
@@ -5,13 +6,14 @@
 #include <linux/preempt.h>
 #include <linux/printk.h>
 #include <linux/mm.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 #include <linux/pgtable.h>
+#endif
 #include <linux/uaccess.h>
 #include <asm/current.h>
 #include <linux/cred.h>
 #include <linux/fs.h>
 #include <linux/types.h>
-#include <linux/version.h>
 #include <linux/sched/task_stack.h>
 #include <linux/ptrace.h>
 
@@ -27,6 +29,10 @@
 #include "sulog/event.h"
 #include "ksu.h"
 #include "util.h"
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
+#define strncpy_from_user_nofault strncpy_from_user
+#endif
 
 #define SU_PATH "/system/bin/su"
 #define SH_PATH "/system/bin/sh"
@@ -110,7 +116,7 @@ long ksu_handle_faccessat_sucompat(int orig_nr, struct pt_regs *regs)
             pr_info("faccessat su->ksud!\n");
             orig_filename = *filename_user;
             *filename_user = ksud_user_path();
-            ret = ksu_syscall_table[orig_nr](regs);
+            ret = ksu_call_original_syscall(orig_nr, regs);
             revert_creds(old_cred);
             *filename_user = orig_filename;
             return ret;
@@ -120,7 +126,7 @@ long ksu_handle_faccessat_sucompat(int orig_nr, struct pt_regs *regs)
     }
 
 do_orig_facessat:
-    return ksu_syscall_table[orig_nr](regs);
+    return ksu_call_original_syscall(orig_nr, regs);
 }
 
 long ksu_handle_stat_sucompat(int orig_nr, struct pt_regs *regs)
@@ -145,7 +151,7 @@ long ksu_handle_stat_sucompat(int orig_nr, struct pt_regs *regs)
             pr_info("newfstatat su->ksud!\n");
             orig_filename = *filename_user;
             *filename_user = ksud_user_path();
-            ret = ksu_syscall_table[orig_nr](regs);
+            ret = ksu_call_original_syscall(orig_nr, regs);
             revert_creds(old_cred);
             *filename_user = orig_filename;
             return ret;
@@ -155,7 +161,7 @@ long ksu_handle_stat_sucompat(int orig_nr, struct pt_regs *regs)
     }
 
 do_orig_stat:
-    return ksu_syscall_table[orig_nr](regs);
+    return ksu_call_original_syscall(orig_nr, regs);
 }
 
 static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
@@ -234,7 +240,7 @@ static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
     }
     ksu_sulog_emit_pending(pending_sucompat, ret, GFP_KERNEL);
 
-    ret = ksu_syscall_table[__NR_execveat](regs);
+    ret = ksu_call_original_syscall(__NR_execveat, regs);
     if (ret < 0) {
         ksu_close_fd(tmp_fd);
         PT_REGS_SYSCALL_PARM1(regs) = orig_regs[0];
@@ -253,7 +259,7 @@ static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
     return ret;
 
 do_orig_execve:
-    return ksu_syscall_table[orig_nr](regs);
+    return ksu_call_original_syscall(orig_nr, regs);
 }
 
 long ksu_handle_execve_sucompat(const char __user **filename_user, int orig_nr, struct pt_regs *regs)

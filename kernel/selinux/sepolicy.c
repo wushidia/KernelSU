@@ -543,7 +543,9 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
 {
     struct type_datum *src, *tgt, *def;
     struct class_datum *cls;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
     struct filename_trans_key *new_key = NULL;
+#endif
     int rc;
 
     src = symtab_search(&db->p_types, s);
@@ -567,6 +569,47 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
         return false;
     }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+    {
+        struct filename_trans key = {
+            .stype = src->value,
+            .ttype = tgt->value,
+            .tclass = cls->value,
+            .name = o,
+        };
+        struct filename_trans *allocated_key;
+        struct filename_trans_datum *trans;
+
+        trans = hashtab_search(db->filename_trans, &key);
+        if (trans) {
+            trans->otype = def->value;
+            return true;
+        }
+
+        allocated_key = kmemdup(&key, sizeof(key), GFP_KERNEL);
+        trans = kzalloc(sizeof(*trans), GFP_KERNEL);
+        if (!allocated_key || !trans)
+            goto old_free;
+        allocated_key->name = kstrdup(o, GFP_KERNEL);
+        if (!allocated_key->name)
+            goto old_free;
+        trans->otype = def->value;
+        rc = hashtab_insert(db->filename_trans, allocated_key, trans);
+        if (rc)
+            goto old_free_name;
+        if (ebitmap_set_bit(&db->filename_trans_ttypes, tgt->value, 1))
+            return false;
+        db->len += strlen(o) + 5 * sizeof(u32);
+        return true;
+
+old_free_name:
+old_free:
+        kfree(allocated_key ? allocated_key->name : NULL);
+        kfree(allocated_key);
+        kfree(trans);
+        return false;
+    }
+#else
     struct filename_trans_key key;
     key.ttype = tgt->value;
     key.tclass = cls->value;
@@ -624,6 +667,7 @@ free_trans:
     kfree(trans);
 out:
     return false;
+#endif
 }
 
 static bool add_genfscon(struct policydb *db, const char *fs_name, const char *path, const char *context)

@@ -30,6 +30,12 @@
 #include "hook/syscall_hook.h"
 #include "hook/syscall_event_bridge.h"
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
+#define strncpy_from_user_nofault strncpy_from_user
+#define copy_from_user_nofault copy_from_user
+#define copy_to_user_nofault copy_to_user
+#endif
+
 // clang-format off
 static const char KERNEL_SU_RC[] =
     "\n"
@@ -562,7 +568,6 @@ void ksu_execveat_hook_ksud(const struct pt_regs *regs)
     ksu_execve_hook_ksud_common(filename_user, argv_user);
 }
 
-static long (*orig_sys_read)(const struct pt_regs *regs);
 static long ksu_sys_read(const struct pt_regs *regs)
 {
     unsigned int fd = PT_REGS_SYSCALL_PARM1(regs);
@@ -570,10 +575,9 @@ static long ksu_sys_read(const struct pt_regs *regs)
     size_t *count_ptr = (size_t *)&PT_REGS_PARM3(regs);
 
     ksu_handle_sys_read(fd, buf_ptr, count_ptr);
-    return orig_sys_read(regs);
+    return ksu_call_original_syscall(__NR_read, regs);
 }
 
-static long (*orig_sys_fstat)(const struct pt_regs *regs);
 static long ksu_sys_fstat(const struct pt_regs *regs)
 {
     unsigned int fd = PT_REGS_SYSCALL_PARM1(regs);
@@ -591,7 +595,7 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
         fput(file);
     }
 
-    ret = orig_sys_fstat(regs);
+    ret = ksu_call_original_syscall(__NR_fstat, regs);
 
     if (is_rc) {
         void __user *st_size_ptr = statbuf + offsetof(struct stat, st_size);
@@ -654,8 +658,8 @@ void __init ksu_ksud_init()
 {
     int ret;
 
-    ksu_syscall_table_hook(__NR_read, ksu_sys_read, &orig_sys_read);
-    ksu_syscall_table_hook(__NR_fstat, ksu_sys_fstat, &orig_sys_fstat);
+    ksu_syscall_table_hook(__NR_read, ksu_sys_read, NULL);
+    ksu_syscall_table_hook(__NR_fstat, ksu_sys_fstat, NULL);
 
     ret = register_kprobe(&input_event_kp);
     pr_info("ksud: input_event_kp: %d\n", ret);

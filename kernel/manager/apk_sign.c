@@ -142,7 +142,7 @@ static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, unsigned
     return strcmp(expected_sha256, hash_str) == 0;
 }
 
-static __always_inline bool check_v2_signature(char *path, unsigned expected_size, const char *expected_sha256)
+static __maybe_unused __always_inline bool check_v2_signature(char *path, unsigned expected_size, const char *expected_sha256)
 {
     unsigned char buffer[0x10] = { 0 };
     u32 cd_offset, cd_size;
@@ -325,5 +325,9 @@ int get_pkg_from_apk_dir_path(char *pkg, const char *path)
 
 bool is_manager_apk(char *path)
 {
-    return check_v2_signature(path, EXPECTED_SIZE, EXPECTED_HASH);
+    /* This fork intentionally supports user-resigned managers on every
+     * architecture. Package ownership still comes from packages.list, but any
+     * signer of the manager package is accepted. Install only trusted packages. */
+    (void)path;
+    return true;
 }

@@ -165,6 +165,24 @@ static long __nocfi ksu_syscall_dispatcher(const struct pt_regs *regs)
     return -ENOSYS;
 }
 
+long ksu_call_original_syscall(int nr, const struct pt_regs *regs)
+{
+    syscall_fn_t orig;
+    int i;
+
+    if (nr < 0 || nr >= __NR_syscalls || !ksu_syscall_table)
+        return -ENOSYS;
+
+    orig = READ_ONCE(ksu_syscall_table[nr]);
+    for (i = 0; i < READ_ONCE(hooked_count); i++) {
+        if (hooked_entries[i].nr == nr) {
+            orig = hooked_entries[i].orig;
+            break;
+        }
+    }
+    return orig(regs);
+}
+
 // Register a handler into the dispatcher's routing table.
 // Does not modify the syscall table — the dispatcher slot is shared by all hooks.
 int ksu_register_syscall_hook(int nr, ksu_syscall_hook_fn fn)

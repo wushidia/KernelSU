@@ -10,7 +10,10 @@ kernelsu-objs += hook/setuid_hook.o
 kernelsu-objs += hook/syscall_event_bridge.o
 kernelsu-objs += hook/syscall_hook_manager.o
 kernelsu-objs += hook/tp_marker.o
-ifeq ($(CONFIG_ARM64),y)
+ifeq ($(CONFIG_ARM),y)
+kernelsu-objs += hook/arm/patch_memory.o
+kernelsu-objs += hook/arm/syscall_hook.o
+else ifeq ($(CONFIG_ARM64),y)
 kernelsu-objs += hook/arm64/patch_memory.o
 kernelsu-objs += hook/arm64/syscall_hook.o
 else ifeq ($(CONFIG_X86_64),y)
@@ -53,7 +56,11 @@ kernelsu-objs += supercall/supercall.o
 
 kernelsu-objs += feature/adb_root.o
 
+ifneq ($(CONFIG_KSU_DISABLE_SELINUX_HIDE),y)
 kernelsu-objs += feature/selinux_hide.o
+else
+ccflags-y += -DCONFIG_KSU_DISABLE_SELINUX_HIDE=1
+endif
 kernelsu-objs += feature/shell_su_adb_only.o
 
 ifdef KBUILD_EXTMOD
@@ -90,7 +97,11 @@ endif
 
 ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include
 
+ifneq ($(KBUILD_EXTMOD),)
+obj-m += kernelsu.o
+else
 obj-$(CONFIG_KSU) += kernelsu.o
+endif
 
 MDIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 

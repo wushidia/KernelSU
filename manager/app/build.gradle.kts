@@ -27,6 +27,16 @@ val defaultManagerPackageName = if (isPrBuild) "me.weishu.kernelsu.pr" else "me.
 val defaultManagerName = if (isPrBuild) "KernelSU PR" else "KernelSU"
 val managerPackageName = project.findProperty("KSU_PACKAGE_NAME")?.toString() ?: defaultManagerPackageName
 val managerName = project.findProperty("KSU_NAME")?.toString() ?: defaultManagerName
+val supportedManagerAbis = listOf("arm64-v8a", "x86_64", "riscv64", "armeabi-v7a")
+val managerAbis = project.findProperty("KSU_ABIS")?.toString()
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.takeIf { it.isNotEmpty() }
+    ?: supportedManagerAbis
+require(managerAbis.all { it in supportedManagerAbis }) {
+    "Unsupported KSU_ABIS entries; choose from ${supportedManagerAbis.joinToString()}"
+}
 
 apksign {
     storeFileProperty = "KEYSTORE_FILE"
@@ -160,7 +170,7 @@ android {
         }
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64", "riscv64")
+            abiFilters += managerAbis
         }
     }
 

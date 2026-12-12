@@ -15,6 +15,7 @@ anyhow.workspace = true
 rustix = { git = "https://github.com/KernelSU2/rustix.git", rev = "4a53fbc", features = ["mount", "fs", "runtime", "system", "process"] }
 
 syscalls = { version = "0.8", default-features = false, features = [
+    "arm",
     "aarch64",
     "x86_64",
     "riscv64",

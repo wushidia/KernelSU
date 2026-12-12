@@ -11,6 +11,10 @@
 #include "klog.h" // IWYU pragma: keep
 #include "manager/throne_tracker.h"
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
+#define TWA_RESUME true
+#endif
+
 #define MASK_SYSTEM (FS_CREATE | FS_MOVE | FS_EVENT_ON_CHILD)
 
 struct watch_dir {
@@ -54,8 +58,7 @@ static void ksu_defer_track_throne(void)
     track_throne(false);
 }
 
-static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,
-                                  const struct qstr *file_name, u32 cookie)
+static int ksu_handle_packages_list(u32 mask, const struct qstr *file_name)
 {
     if (!file_name)
         return 0;
@@ -68,9 +71,28 @@ static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct i
     return 0;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 13, 0)
+static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,
+                                  const struct qstr *file_name, u32 cookie)
+{
+    return ksu_handle_packages_list(mask, file_name);
+}
+
 static const struct fsnotify_ops ksu_ops = {
     .handle_inode_event = ksu_handle_inode_event,
 };
+#else
+static int ksu_handle_event(struct fsnotify_group *group, struct inode *inode, u32 mask,
+                            const void *data, int data_type, const struct qstr *file_name,
+                            u32 cookie, struct fsnotify_iter_info *iter_info)
+{
+    return ksu_handle_packages_list(mask, file_name);
+}
+
+static const struct fsnotify_ops ksu_ops = {
+    .handle_event = ksu_handle_event,
+};
+#endif
 
 static int add_mark_on_inode(struct inode *inode, u32 mask, struct fsnotify_mark **out)
 {

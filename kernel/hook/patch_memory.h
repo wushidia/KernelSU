@@ -17,7 +17,7 @@
 #else
 #include "asm/insn.h" // IWYU pragma: keep
 #endif
-#elif defined(__x86_64__) || defined(__riscv)
+#elif defined(__arm__) || defined(__x86_64__) || defined(__riscv)
 #include <asm/ptrace.h>
 #else
 #error "Unsupported arch"

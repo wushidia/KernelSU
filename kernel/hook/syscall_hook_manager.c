@@ -92,7 +92,7 @@ static struct kretprobe *syscall_regfunc_rp = NULL;
 static struct kretprobe *syscall_unregfunc_rp = NULL;
 #endif
 
-#ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && !defined(__arm__)
 // sys_enter handler: redirect hooked syscalls to the dispatcher
 static void ksu_sys_enter_handler(void *data, struct pt_regs *regs, long id)
 {
@@ -109,7 +109,12 @@ static void ksu_sys_enter_handler(void *data, struct pt_regs *regs, long id)
     if (ksu_has_syscall_hook(id)) {
         struct pt_regs *current_regs = task_pt_regs(current);
 
-#if defined(__x86_64__)
+#if defined(__arm__)
+        /* ARM32 keeps the live syscall number in thread_info->syscall.
+         * Saved r7 is not a syscall argument and preserves the original nr. */
+        current_regs->ARM_r7 = id;
+        current_thread_info()->syscall = ksu_dispatcher_nr;
+#elif defined(__x86_64__)
         // Stash the original syscall number in ax.
         // We use ax because it currently just holds -ENOSYS and is safe to overwrite.
         current_regs->ax = id;
@@ -127,7 +132,6 @@ static void ksu_sys_enter_handler(void *data, struct pt_regs *regs, long id)
 
 void __init ksu_syscall_hook_manager_init(void)
 {
-    int ret;
     pr_info("hook_manager: ksu_hook_manager_init called\n");
 
 #ifdef CONFIG_KRETPROBES
@@ -135,14 +139,20 @@ void __init ksu_syscall_hook_manager_init(void)
     syscall_unregfunc_rp = init_kretprobe("syscall_unregfunc", syscall_unregfunc_handler);
 #endif
 
-    // Register syscall hooks via dispatcher
+    // Register syscall hooks via dispatcher. ARM32 bionic uses the 32-bit UID
+    // syscall, not the legacy 16-bit-UID __NR_setresuid entry. The manager fd,
+    // seccomp allow-cache and tracepoint setup all depend on this hook.
     ksu_register_syscall_hook(__NR_setresuid, ksu_hook_setresuid);
+#if defined(__arm__) && defined(__NR_setresuid32) && __NR_setresuid32 != __NR_setresuid
+    ksu_register_syscall_hook(__NR_setresuid32, ksu_hook_setresuid);
+#endif
     ksu_register_syscall_hook(__NR_execve, ksu_hook_execve);
     ksu_register_syscall_hook(__NR_execveat, ksu_hook_execveat);
     ksu_register_syscall_hook(__NR_newfstatat, ksu_hook_newfstatat);
     ksu_register_syscall_hook(__NR_faccessat, ksu_hook_faccessat);
 
-#ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && !defined(__arm__)
+    int ret;
     ret = register_trace_prio_sys_enter(ksu_sys_enter_handler, NULL, INT_MIN);
 #ifndef CONFIG_KRETPROBES
     ksu_mark_running_process_locked();
@@ -161,7 +171,7 @@ void __init ksu_syscall_hook_manager_init(void)
 void __exit ksu_syscall_hook_manager_exit(void)
 {
     pr_info("hook_manager: ksu_hook_manager_exit called\n");
-#ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+#if defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS) && !defined(__arm__)
     unregister_trace_sys_enter(ksu_sys_enter_handler, NULL);
     tracepoint_synchronize_unregister();
     pr_info("hook_manager: sys_enter tracepoint unregistered\n");
@@ -173,6 +183,9 @@ void __exit ksu_syscall_hook_manager_exit(void)
 #endif
 
     ksu_unregister_syscall_hook(__NR_setresuid);
+#if defined(__arm__) && defined(__NR_setresuid32) && __NR_setresuid32 != __NR_setresuid
+    ksu_unregister_syscall_hook(__NR_setresuid32);
+#endif
     ksu_unregister_syscall_hook(__NR_execve);
     ksu_unregister_syscall_hook(__NR_execveat);
     ksu_unregister_syscall_hook(__NR_newfstatat);

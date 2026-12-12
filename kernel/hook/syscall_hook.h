@@ -2,13 +2,20 @@
 #define __KSU_H_KSU_SYSCALL_HOOK
 #include <asm/syscall.h>
 
+#if defined(__arm__)
+/* ARM32 table entries consume six syscall arguments, not pt_regs. */
+typedef long (*ksu_raw_syscall_fn_t)(unsigned long, unsigned long, unsigned long,
+                                     unsigned long, unsigned long, unsigned long);
+typedef long (*syscall_fn_t)(const struct pt_regs *);
+extern ksu_raw_syscall_fn_t *ksu_syscall_table;
+#else
 #if defined(__x86_64__)
 typedef sys_call_ptr_t syscall_fn_t;
-#elif defined(__riscv)
+#elif defined(__aarch64__) || defined(__riscv)
 typedef long (*syscall_fn_t)(const struct pt_regs *);
 #endif
-
 extern syscall_fn_t *ksu_syscall_table;
+#endif
 
 // Dispatcher slot number in syscall table
 extern int ksu_dispatcher_nr;
@@ -46,6 +53,9 @@ void ksu_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old);
 // Use this to cleanly undo a direct hook when it is no longer needed
 // (e.g. ksud unhooking __NR_read after init.rc injection is done).
 void ksu_syscall_table_unhook(int nr);
+
+/* Call the saved original even when nr currently has a direct KSU hook. */
+long ksu_call_original_syscall(int nr, const struct pt_regs *regs);
 
 void ksu_syscall_hook_init(void);
 void ksu_syscall_hook_exit(void);

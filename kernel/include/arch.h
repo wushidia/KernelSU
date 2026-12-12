@@ -3,7 +3,31 @@
 
 #include <linux/version.h>
 
-#if defined(__aarch64__)
+#if defined(__arm__)
+
+#define __PT_PARM1_REG ARM_r0
+#define __PT_PARM2_REG ARM_r1
+#define __PT_PARM3_REG ARM_r2
+#define __PT_SYSCALL_PARM4_REG ARM_r3
+#define __PT_CCALL_PARM4_REG ARM_r3
+#define __PT_PARM5_REG ARM_r4
+#define __PT_PARM6_REG ARM_r5
+#define __PT_RET_REG ARM_lr
+#define __PT_FP_REG ARM_fp
+#define __PT_RC_REG ARM_r0
+#define __PT_SP_REG ARM_sp
+#define __PT_IP_REG ARM_pc
+#define __PT_ORIG_SYSCALL_REG ARM_r7
+
+#define REBOOT_SYMBOL "sys_reboot"
+#define SYS_READ_SYMBOL "sys_read"
+#define SYS_EXECVE_SYMBOL "sys_execve"
+#define SYS_FSTAT_SYMBOL "sys_newfstat"
+#ifndef __NR_newfstatat
+#define __NR_newfstatat __NR_fstatat64
+#endif
+
+#elif defined(__aarch64__)
 
 #define __PT_PARM1_REG regs[0]
 #define __PT_PARM2_REG regs[1]

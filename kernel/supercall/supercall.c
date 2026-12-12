@@ -14,8 +14,13 @@
 #include "uapi/supercall.h"
 #include "supercall/internal.h"
 #include "arch.h"
+#include "hook/syscall_hook.h"
 #include "util.h"
 #include "klog.h" // IWYU pragma: keep
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
+#define TWA_RESUME true
+#endif
 
 #define KSU_DRIVER_PERMISSION_SU_SESSION (1UL << 0)
 
@@ -113,9 +118,8 @@ static void ksu_install_fd_tw_func(struct callback_head *cb)
     kfree(tw);
 }
 
-static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
+static void ksu_reboot_supercall_pre(struct pt_regs *real_regs)
 {
-    struct pt_regs *real_regs = PT_REAL_REGS(regs);
     int magic1 = (int)PT_REGS_SYSCALL_PARM1(real_regs);
     int magic2 = (int)PT_REGS_PARM2(real_regs);
 
@@ -125,7 +129,7 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
 
         tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
         if (!tw)
-            return 0;
+            return;
 
         tw->outp = (int __user *)arg4;
         tw->cb.func = ksu_install_fd_tw_func;
@@ -135,7 +139,12 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
             pr_warn("install fd add task_work failed\n");
         }
     }
+}
 
+#ifdef CONFIG_KPROBES
+static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
+{
+    ksu_reboot_supercall_pre(PT_REAL_REGS(regs));
     return 0;
 }
 
@@ -143,23 +152,37 @@ static struct kprobe reboot_kp = {
     .symbol_name = REBOOT_SYMBOL,
     .pre_handler = reboot_handler_pre,
 };
+#else
+static long ksu_sys_reboot(const struct pt_regs *regs)
+{
+    ksu_reboot_supercall_pre((struct pt_regs *)regs);
+    return ksu_call_original_syscall(__NR_reboot, regs);
+}
+#endif
 
 void __init ksu_supercalls_init(void)
 {
-    int rc;
-
     ksu_supercall_dump_commands();
 
-    rc = register_kprobe(&reboot_kp);
+#ifdef CONFIG_KPROBES
+    int rc = register_kprobe(&reboot_kp);
     if (rc) {
         pr_err("reboot kprobe failed: %d\n", rc);
     } else {
         pr_info("reboot kprobe registered successfully\n");
     }
+#else
+    ksu_syscall_table_hook(__NR_reboot, ksu_sys_reboot, NULL);
+    pr_info("reboot supercall installed through syscall table\n");
+#endif
 }
 
 void __exit ksu_supercalls_exit(void)
 {
+#ifdef CONFIG_KPROBES
     unregister_kprobe(&reboot_kp);
+#else
+    ksu_syscall_table_unhook(__NR_reboot);
+#endif
     ksu_supercall_cleanup_state();
 }

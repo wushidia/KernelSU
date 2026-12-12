@@ -222,7 +222,22 @@ fn assemble_bootstrap() {
     }
 }
 
+fn require_arm32_assets() {
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("arm") {
+        return;
+    }
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    for relative in ["bin/arm/busybox", "bin/arm/a291_kernelsu.ko"] {
+        println!("cargo:rerun-if-changed={relative}");
+        assert!(
+            manifest.join(relative).is_file(),
+            "missing ARM32 asset {relative}; run `python3 scripts/prepare_arm32_assets.py --kernelsu-ko <path>` from the repository root"
+        );
+    }
+}
+
 fn main() {
+    require_arm32_assets();
     assemble_bootstrap();
 
     let (code, name) = match get_git_version() {

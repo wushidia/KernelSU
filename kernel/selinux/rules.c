@@ -15,9 +15,14 @@
 #include "linux/lsm_audit.h" // IWYU pragma: keep
 #include "xfrm.h"
 
-struct selinux_policy *backup_sepolicy;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+#define KSU_SELINUX_SS_POLICY 1
+static DEFINE_MUTEX(ksu_sepolicy_mutex);
+#else
+#define KSU_SELINUX_SS_POLICY 0
+#endif
 
-#define SELINUX_POLICY_INSTEAD_SELINUX_SS
+struct selinux_policy *backup_sepolicy;
 
 #define ALL NULL
 
@@ -42,6 +47,67 @@ static void reset_avc_cache()
     selinux_xfrm_notify_policyload();
 }
 
+#if KSU_SELINUX_SS_POLICY
+static void ksu_policy_lock(void)
+{
+    mutex_lock(&ksu_sepolicy_mutex);
+}
+
+static void ksu_policy_unlock(void)
+{
+    mutex_unlock(&ksu_sepolicy_mutex);
+}
+
+static struct selinux_policy *ksu_current_policy(void)
+{
+    return selinux_state.ss;
+}
+
+/* selinux_ss is a static singleton on 5.4.  Transfer only the duplicated
+ * policydb; never kfree() the static container or its live map/sidtab. */
+static void ksu_install_policy(struct selinux_policy *pol)
+{
+    struct selinux_ss *ss = selinux_state.ss;
+    struct policydb old_db = ss->policydb;
+
+    write_lock_irq(&ss->policy_rwlock);
+    ss->policydb = pol->policydb;
+    ss->latest_granting++;
+    write_unlock_irq(&ss->policy_rwlock);
+
+    policydb_destroy(&old_db);
+    memset(&pol->policydb, 0, sizeof(pol->policydb));
+    kfree(pol);
+    reset_avc_cache();
+}
+#else
+static void ksu_policy_lock(void)
+{
+    mutex_lock(&selinux_state.policy_mutex);
+}
+
+static void ksu_policy_unlock(void)
+{
+    mutex_unlock(&selinux_state.policy_mutex);
+}
+
+static struct selinux_policy *ksu_current_policy(void)
+{
+    return rcu_dereference_protected(selinux_state.policy,
+                                     lockdep_is_held(&selinux_state.policy_mutex));
+}
+
+static void ksu_install_policy(struct selinux_policy *pol)
+{
+    struct selinux_policy *old_pol = ksu_current_policy();
+
+    rcu_assign_pointer(selinux_state.policy, pol);
+    synchronize_rcu();
+    ksu_destroy_sepolicy(old_pol);
+    reset_avc_cache();
+}
+#endif
+
 void apply_kernelsu_rules()
 {
     struct selinux_policy *pol, *old_pol;
@@ -51,9 +117,10 @@ void apply_kernelsu_rules()
         pr_info("SELinux permissive or disabled, apply rules!\n");
     }
 
-    mutex_lock(&selinux_state.policy_mutex);
+    ksu_policy_lock();
 
-    old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
+    old_pol = ksu_current_policy();
+#ifndef CONFIG_KSU_DISABLE_SELINUX_HIDE
     backup_sepolicy = ksu_dup_sepolicy(old_pol);
     if (IS_ERR(backup_sepolicy)) {
         pr_err("failed to create backup sepolicy: %ld\n", PTR_ERR(backup_sepolicy));
@@ -76,6 +143,7 @@ void apply_kernelsu_rules()
             }
         }
     }
+#endif
     pol = ksu_dup_sepolicy(old_pol);
     if (IS_ERR(pol)) {
         pr_err("failed to dup selinux_policy: %ld\n", PTR_ERR(pol));
@@ -156,13 +224,9 @@ void apply_kernelsu_rules()
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
 
-    rcu_assign_pointer(selinux_state.policy, pol);
-    synchronize_rcu();
-    ksu_destroy_sepolicy(old_pol);
-
-    reset_avc_cache();
+    ksu_install_policy(pol);
 out_unlock:
-    mutex_unlock(&selinux_state.policy_mutex);
+    ksu_policy_unlock();
 }
 
 #define KSU_SEPOLICY_MAX_BATCH_SIZE (8U * 1024U * 1024U)
@@ -462,9 +526,9 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
         pr_info("SELinux permissive or disabled when handle policy!\n");
     }
 
-    mutex_lock(&selinux_state.policy_mutex);
+    ksu_policy_lock();
 
-    old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
+    old_pol = ksu_current_policy();
     pol = ksu_dup_sepolicy(old_pol);
     if (IS_ERR(pol)) {
         ret = PTR_ERR(pol);
@@ -515,18 +579,14 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
         cmd_index++;
     }
 
-    rcu_assign_pointer(selinux_state.policy, pol);
-    synchronize_rcu();
-    ksu_destroy_sepolicy(old_pol);
-
-    reset_avc_cache();
+    ksu_install_policy(pol);
     ret = success_cmd_count;
     goto out_unlock;
 
 out_drop_new_policy:
     ksu_destroy_sepolicy(pol);
 out_unlock:
-    mutex_unlock(&selinux_state.policy_mutex);
+    ksu_policy_unlock();
 out_free:
     kvfree(payload);
 
