@@ -2,13 +2,11 @@
   "busybox": {
     "file": "busybox",
     "source_apk_url": "https://github.com/topjohnwu/Magisk/releases/download/v30.4/Magisk-v30.4.apk",
-    "source_apk_sha256": "c6ced29185fce89a909b912df8d7d2a9b370bf791b3a3b88d515e0804f020491",
     "zip_entry": "lib/armeabi-v7a/libbusybox.so",
     "sha256": "7edf6024ed2305dc7bc5d91bad6a8f0ebffbecdd41b8a861d0ced297a5ea1b6d"
   },
   "lkm": {
     "file": "a291_kernelsu.ko",
-    "kernel_release": "5.4.210-perf-g2b07cefb1d91",
-    "vermagic": "5.4.210-perf-g2b07cefb1d91 SMP preempt mod_unload modversions ARMv7 p2v8"
+    "sha256": "b9b4f97f3128271213d508d9de0041f61143552928fcb23d8d08f49abb65ba29"
   }
 }
